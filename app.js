@@ -70,7 +70,7 @@
       <a class="btn" href="#/eleves/nouveau" style="text-decoration:none;text-align:center">Ajouter un élève</a>` +
       (liste.length ? `<input type="search" id="rech" class="recherche" placeholder="Rechercher un élève…" aria-label="Rechercher un élève"><div id="liste">` + liste.map((e) => `<a class="carte eleve" data-n="${esc(e.nom.toLowerCase())}" href="#/eleves/${encodeURIComponent(e.numero_perm)}" style="text-decoration:none">
         <span class="avatar ${e.sexe === "F" ? "f" : ""}">${esc(initiales(e.nom))}</span><span><b>${esc(e.nom)}</b><small>${esc(e.sexe)} · matricule ${esc(e.numero_perm)}</small></span></a>`).join("") + "</div>"
-        : `<p class="vide">Aucun élève pour l'instant. Touchez « Ajouter un élève » pour commencer.</p>`);
+        : `<p class="vide">Aucun élève pour l'instant. Touchez « Ajouter un élève » pour commencer.${window.Synchro && Synchro.actif() ? "<br><br>Vous avez changé de téléphone ? Onglet « Plus » > « Récupérer la dernière copie transmise »." : ""}</p>`);
     page("", `<h2>Mes élèves</h2>` + corps, "eleves");
     const r = document.getElementById("rech");
     if (r) r.addEventListener("input", () => { const q = r.value.trim().toLowerCase(); $app.querySelectorAll(".eleve").forEach((el) => { el.style.display = el.dataset.n.includes(q) ? "" : "none"; }); });
@@ -328,7 +328,10 @@
         <input type="file" id="fichier" accept=".json,.txt,application/json,text/plain" hidden>
         <button class="btn danger" id="prec">Annuler la dernière modification</button></details>
       <p class="aide" style="margin-top:20px;text-align:center">${esc(window.ETABLISSEMENT.nom)}<br>Chef d'établissement : ${esc(window.ETABLISSEMENT.chef_etablissement)}<br>Bulletins scolaires · fonctionne sans internet</p>`, "plus");
-    if (window.Synchro) Synchro.lier(() => ({ code: etat.classe, nom: c.nom_classe, eleves: eleves() }));
+    if (window.Synchro) Synchro.lier(() => ({ code: etat.classe, nom: c.nom_classe, eleves: eleves() }), (code, liste) => {
+      if (!Auth.peut(code)) return;
+      etat.eleves[code] = liste; if (sauver()) { toast("Données récupérées depuis l'administration"); rendre(); }
+    });
     const deco = document.getElementById("deco");
     if (deco) deco.addEventListener("click", () => { if (confirm("Se déconnecter ?")) { Auth.deconnexion(); if (window.Synchro) Synchro.deconnecter(); rendre(); } });
     const chg = document.getElementById("chg");

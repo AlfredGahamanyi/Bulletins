@@ -116,6 +116,33 @@
     ecrire(e);
     return vider();
   }
+  // ---------- Récupération : sur un nouveau téléphone, relire la dernière copie transmise de SA classe (sans fichier)
+  async function recuperer(code) {
+    if (!navigator.onLine) return { ok: false, erreur: "Pas de réseau : la récupération a besoin d'internet." };
+    try {
+      const { db } = await demarrer(), u = await utilisateur();
+      if (!u) return { ok: false, erreur: "Déconnectez-vous puis reconnectez-vous avec votre code, puis réessayez." };
+      const doc = await avecDelai(db.doc("classes/" + code).get(), 25000);
+      if (!doc.exists) return { ok: true, vide: true };
+      const d = doc.data();
+      return { ok: true, eleves: JSON.parse(d.donnees || "[]"), nbEleves: d.nbEleves, par: d.transmisParNom || "", date: d.transmisLe && d.transmisLe.toDate ? d.transmisLe.toDate().toISOString() : null };
+    } catch (e) { return { ok: false, erreur: messageErreur(e) }; }
+  }
+  // Que contient déjà la base pour cette classe ? (sert à avertir avant d'écraser une copie envoyée depuis un autre téléphone)
+  async function copieEnLigne(code) {
+    if (!navigator.onLine) return null;
+    try {
+      const { db } = await demarrer(), u = await utilisateur(); if (!u) return null;
+      const doc = await avecDelai(db.doc("statuts/" + code).get(), 12000);
+      if (!doc.exists) return { existe: false };
+      const d = doc.data();
+      return { existe: true, hash: d.hash || "", par: d.transmisParNom || "", date: d.transmisLe && d.transmisLe.toDate ? d.transmisLe.toDate().toISOString() : null };
+    } catch (e) { return null; } // pas de réponse : on ne bloque pas, la transmission se fait normalement
+  }
+  function marquerTransmis(code, eleves, iso) {
+    const f = lire(); (f.transmis = f.transmis || {})[code] = { le: iso || new Date().toISOString(), hash: empreinte(JSON.stringify(eleves)) };
+    if (f.file) delete f.file[code]; ecrire(f);
+  }
   if (typeof window !== "undefined") window.addEventListener("online", () => { if (actif()) vider(); });
 
   // ---------- Carte « Transmission à l'administration » (onglet Plus des titulaires)
@@ -130,23 +157,44 @@
   function carteHtml(code, eleves) {
     if (!actif()) return "";
     return `<div class="carte"><b>Transmission à l'administration</b><small id="synchro-statut">${statutHtml(code, eleves)}</small></div>
-      <button class="btn" id="transmettre">Transmettre à l'administration</button><p class="aide" id="synchro-msg" role="status"></p>`;
+      <button class="btn" id="transmettre">Transmettre à l'administration</button>
+      <button class="btn second" id="recuperer">Récupérer la dernière copie transmise</button><p class="aide" id="synchro-msg" role="status"></p>`;
   }
-  function lier(getDonnees) {
+  function lier(getDonnees, appliquer) {
     const b = document.getElementById("transmettre"); if (!b) return;
     const msg = document.getElementById("synchro-msg"), st = document.getElementById("synchro-statut");
     b.addEventListener("click", async () => {
       const d = getDonnees();
       if (!d.eleves.length) { msg.textContent = "Aucun élève à transmettre."; return; }
-      if (!confirm(`Transmettre la classe ${d.nom} (${d.eleves.length} élève${d.eleves.length > 1 ? "s" : ""}) à l'administration ?`)) return;
+      b.disabled = true; msg.textContent = "Vérification…";
+      let question = `Transmettre la classe ${d.nom} (${d.eleves.length} élève${d.eleves.length > 1 ? "s" : ""}) à l'administration ?`;
+      const en = await copieEnLigne(d.code), derniere = (lire().transmis || {})[d.code];
+      // La copie en ligne n'est pas celle que ce téléphone a envoyée ou récupérée en dernier : une autre personne ou un autre téléphone l'a changée.
+      if (en && en.existe && en.hash !== (derniere ? derniere.hash : null))
+        question = `⚠ Attention\n\nCette classe a déjà été envoyée ${en.date ? "le " + dateFr(en.date) : "récemment"}${en.par ? " (par " + en.par + ")" : ""}, depuis un autre téléphone.\n\nSi vous continuez, cette copie sera REMPLACÉE par celle de ce téléphone.\n\nPour la garder : touchez Annuler, puis « Récupérer la dernière copie transmise ».\n\nContinuer ?`;
+      b.disabled = false;
+      if (!confirm(question)) { msg.textContent = "Transmission annulée."; return; }
       b.disabled = true; msg.textContent = "Transmission en cours…";
       const r = await transmettre(d);
       b.disabled = false;
       msg.textContent = r.ok ? "Transmis à l'administration. Merci." : (r.attente ? r.erreur + " (copie gardée dans le téléphone)" : r.erreur);
       st.innerHTML = statutHtml(d.code, d.eleves);
     });
+    const rb = document.getElementById("recuperer");
+    if (rb && appliquer) rb.addEventListener("click", async () => {
+      const d = getDonnees(); rb.disabled = true; msg.textContent = "Recherche de la copie en ligne…";
+      const r = await recuperer(d.code);
+      rb.disabled = false;
+      if (!r.ok) { msg.textContent = r.erreur; return; }
+      if (r.vide) { msg.textContent = "Aucune copie n'a encore été transmise pour cette classe."; return; }
+      const n = d.eleves.length, m = r.eleves.length;
+      const q = `Copie transmise le ${r.date ? dateFr(r.date) : "(date inconnue)"}${r.par ? " par " + r.par : ""} : ${m} élève${m > 1 ? "s" : ""}.\n\n` +
+        (n ? `Elle va REMPLACER les ${n} élève${n > 1 ? "s" : ""} actuellement dans ce téléphone pour cette classe (vous pourrez annuler avec « Annuler la dernière modification »).\n\nContinuer ?` : `La charger dans ce téléphone ?`);
+      if (!confirm(q)) { msg.textContent = ""; return; }
+      marquerTransmis(d.code, r.eleves, r.date); appliquer(d.code, r.eleves);
+    });
   }
 
-  racine.Synchro = { actif, configOk, demarrer, utilisateur, connecter, deconnecter, transmettre, vider, publier, carteHtml, lier,
+  racine.Synchro = { actif, configOk, demarrer, utilisateur, connecter, deconnecter, transmettre, vider, publier, recuperer, marquerTransmis, carteHtml, lier,
     courriel, motDePasse, messageErreur, empreinte, dateFr };
 })(typeof window !== "undefined" ? window : globalThis);
